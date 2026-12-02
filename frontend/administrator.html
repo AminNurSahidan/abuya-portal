@@ -24,7 +24,7 @@
           <span class="crumb-active">Administrator</span>
         </div>
         <h1>Administrator</h1>
-        <p>Kelola user, cabang, produk, PIC, dan mapping cabang.</p>
+        <p>Kelola user, role, cabang, produk, PIC, dan mapping cabang.</p>
       </section>
 
       <div class="notice" id="denyNotice" hidden>
@@ -44,11 +44,6 @@
             <div class="filters">
               <select class="select" id="fRole" aria-label="Filter role">
                 <option value="">Semua role</option>
-                <option value="SM">SM</option>
-                <option value="AM">AM</option>
-                <option value="AMKA">AMKA</option>
-                <option value="PIC">PIC</option>
-                <option value="Master">Master</option>
               </select>
               <select class="select" id="fShip" aria-label="Filter shipping">
                 <option value="">Semua shipping</option>
@@ -143,19 +138,30 @@
               </div>
               <div class="field">
                 <label for="uRole">Role</label>
-                <select class="select" id="uRole" required>
-                  <option value="SM">SM (Store Manager)</option>
-                  <option value="AM">AM (Area Manager)</option>
-                  <option value="AMKA">AMKA (AM Kebuli Abuya)</option>
-                  <option value="PIC">PIC</option>
-                  <option value="Master">Master</option>
-                </select>
+                <select class="select" id="uRole" required></select>
               </div>
               <div class="field" id="uBrandField">
                 <label for="uBrand">Brand</label>
                 <select class="select" id="uBrand" required></select>
+                <span class="hint" id="uBrandHint" hidden></span>
               </div>
               <label class="check-row" id="uActiveField"><input type="checkbox" id="uActive"><span>Akun aktif</span></label>
+            </div>
+            <div class="modal-fields" data-entity="roles" hidden>
+              <div class="field">
+                <label for="roName">Nama role</label>
+                <input class="input" id="roName" autocomplete="off" placeholder="contoh: Supervisor">
+                <span class="hint">Huruf, angka, spasi, titik, strip, atau underscore. Maksimal 50 karakter.</span>
+              </div>
+              <div class="field">
+                <label for="roBrand">Brand</label>
+                <select class="select" id="roBrand"></select>
+                <span class="hint">Pilih "Semua brand" kalau role ini bisa dipakai user dari brand mana pun.</span>
+              </div>
+              <div class="field">
+                <span class="field-label">Hak akses</span>
+                <div class="perm-wrap" id="roPerms"></div>
+              </div>
             </div>
             <div class="modal-fields" data-entity="branches" hidden>
               <div class="field">
@@ -169,6 +175,11 @@
               <div class="field">
                 <label for="bBrand">Brand</label>
                 <select class="select" id="bBrand" required></select>
+              </div>
+              <div class="field" id="bWhField" hidden>
+                <label for="bWhCode">Kode barcode gudang</label>
+                <input class="input mono" id="bWhCode" autocomplete="off" maxlength="1" placeholder="contoh: A">
+                <span class="hint">Satu huruf (A-Z). Barcode produk gudang DC ini harus diawali huruf ini. Kosongkan kalau cabang ini bukan gudang.</span>
               </div>
             </div>
             <div class="modal-fields" data-entity="products" hidden>

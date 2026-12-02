@@ -1,13 +1,14 @@
 const DEFAULTS = { status: "", branch: "", shipping: "", q: "", from: "", to: "", sort: "created_at", dir: "desc", page: 1 };
 const PAGE_SIZE = 20;
 const COLUMNS = 8;
-const REVIEW_ROLES = ["AM", "AMKA", "Master"];
 
 const state = readParams(DEFAULTS);
 let summary = null;
 let listSeq = 0;
 let summarySeq = 0;
 let searchTimer;
+let deleter = null;
+const cols = () => (deleter ? deleter.columns(COLUMNS) : COLUMNS);
 
 bootApp(async (user) => {
   if (!PR_STATUSES.some((s) => s.key === state.status)) state.status = "";
@@ -19,6 +20,21 @@ bootApp(async (user) => {
   $("fFrom").value = state.from;
   $("fTo").value = state.to;
 
+  deleter = createDocDeleter({
+    noun: "PR",
+    endpoint: "/purchase-requests/delete",
+    filters: () => ({
+      status: state.status,
+      branch_id: state.branch,
+      shipping: state.shipping,
+      q: state.q,
+      date_from: state.from,
+      date_to: state.to,
+      brand_id: activeBrandId()
+    }),
+    onDone: () => Promise.all([loadSummary(), loadList()])
+  });
+  deleter.headCell();
   bindFilters();
   bindSortHeaders(state, () => { state.page = 1; sync(); loadList(); });
   renderTabs();
@@ -176,7 +192,7 @@ function renderBranches() {
 async function loadList() {
   const seq = ++listSeq;
   const body = $("tableBody");
-  tableSkeleton(body, COLUMNS);
+  tableSkeleton(body, cols());
 
   try {
     const data = await api("/purchase-requests" + qs({
@@ -203,16 +219,18 @@ async function loadList() {
     }
 
     body.innerHTML = "";
+    deleter.setPage(data.items.map((pr) => ({ id: pr.id, label: pr.number })), data.total);
     if (!data.items.length) {
       const filtered = state.status || state.branch || state.shipping || state.q || state.from || state.to;
-      tableMessage(body, COLUMNS, "inbox", filtered ? "Tidak ada PR yang cocok dengan filter." : "Belum ada Purchase Request.");
+      tableMessage(body, cols(), "inbox", filtered ? "Tidak ada PR yang cocok dengan filter." : "Belum ada Purchase Request.");
     } else {
       data.items.forEach((pr) => body.appendChild(renderRow(pr)));
     }
     renderPager(data, "PR");
   } catch (err) {
     if (err.status === 401 || seq !== listSeq) return;
-    tableMessage(body, COLUMNS, "error", "Data PR belum bisa dimuat.");
+    tableMessage(body, cols(), "error", "Data PR belum bisa dimuat.");
+    deleter.setPage([], 0);
     renderPager({ total: 0, page: 1, size: PAGE_SIZE }, "PR");
     showToast(err.message, true);
   }
@@ -222,7 +240,7 @@ function renderRow(pr) {
   const tr = el("tr", "row-link");
   const href = "purchase-request-detail.html?id=" + pr.id;
   tr.addEventListener("click", (e) => {
-    if (e.target.closest("a, button")) return;
+    if (e.target.closest("a, button, input")) return;
     window.location.href = href;
   });
 
@@ -267,12 +285,18 @@ function renderRow(pr) {
   const items = el("td", "num", formatNumber(pr.item_count));
 
   const act = el("td", "actions");
-  const review = pr.status === "Pending" && REVIEW_ROLES.includes(App.user.role);
+  const actBox = el("div", "cell-actions");
+  const review = pr.status === "Pending" && canReviewPR(App.user);
   const link = el("a", "btn btn-sm " + (review ? "btn-primary" : "btn-ghost"));
   link.href = href;
   link.append(icon_(review ? "rate_review" : "visibility"), el("span", "", review ? "Review" : "Lihat"));
-  act.appendChild(link);
+  actBox.appendChild(link);
+  const delBtn = deleter.rowButton(pr.id, pr.number);
+  if (delBtn) actBox.appendChild(delBtn);
+  act.appendChild(actBox);
 
+  const sel = deleter.rowCell(pr.id, pr.number);
+  if (sel) tr.appendChild(sel);
   tr.append(no, branch, ship, pic, req, st, items, act);
   return tr;
 }

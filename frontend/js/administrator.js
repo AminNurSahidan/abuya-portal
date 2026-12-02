@@ -1,24 +1,27 @@
 const TABS = [
   { key: "users", label: "User", icon: "group", add: "Tambah User", search: "Cari username..." },
+  { key: "roles", label: "Role", icon: "admin_panel_settings", add: "Tambah Role", search: "Cari nama role..." },
   { key: "branches", label: "Cabang", icon: "storefront", add: "Tambah Cabang", search: "Cari nama atau kode cabang..." },
   { key: "products", label: "Produk", icon: "inventory_2", add: "Tambah Produk", search: "Cari nama produk atau unit..." },
   { key: "pics", label: "PIC", icon: "badge", add: "Tambah PIC", search: "Cari nama PIC..." },
-  { key: "mapping", label: "Mapping Cabang", icon: "account_tree" }
+  { key: "mapping", label: "Mapping Cabang", icon: "account_tree" },
 ];
 
 const COLUMNS = {
   users: ["Username", "Role", "Brand", "Cabang", "Status", "Login terakhir", ""],
-  branches: ["Kode", "Nama cabang", "Brand", ""],
+  roles: ["Nama role", "Brand", "Hak akses", "User", ""],
+  branches: ["Kode", "Nama cabang", "Brand", "Kode barcode", ""],
   products: ["Nama produk", "Unit", "Brand", ""],
   pics: ["Nama PIC", "Shipping", "Brand", ""]
 };
 
-const SCOPED_ROLES = ["SM", "AM", "AMKA"];
+const MASTER_ROLE = "Master";
 const PAGE_SIZE = 20;
 const DEFAULTS = { tab: "users", q: "", role: "", ship: "", page: 1 };
 
 const state = readParams(DEFAULTS);
-const data = { users: [], branches: [], products: [], pics: [] };
+const data = { users: [], roles: [], branches: [], products: [], pics: [] };
+let permGrid = null;
 const branchCache = {};
 const map = { userId: "", selected: new Set(), original: new Set(), branches: [] };
 let modalSubmit = null;
@@ -57,6 +60,7 @@ function bindUI() {
   $("prevBtn").addEventListener("click", () => { state.page -= 1; sync(); renderList(); });
   $("nextBtn").addEventListener("click", () => { state.page += 1; sync(); renderList(); });
   $("addBtn").addEventListener("click", () => openForm(state.tab, null));
+  $("bBrand").addEventListener("change", toggleWhField);
   $("uploadBtn").addEventListener("click", () => openUpload(state.tab));
   $("templateBtn").addEventListener("click", () => downloadTemplate(state.tab));
   bindUpload();
@@ -80,7 +84,7 @@ function bindUI() {
     }
   });
   $("uRole").addEventListener("change", toggleUserBrand);
-  ["uUsername", "uPassword", "bCode", "bName", "pName", "cName", "rPassword", "rPassword2"].forEach((id) => {
+  ["uUsername", "uPassword", "roName", "bCode", "bName", "pName", "cName", "rPassword", "rPassword2"].forEach((id) => {
     $(id).addEventListener("input", () => $(id).classList.remove("invalid"));
   });
 
@@ -107,7 +111,7 @@ function sync() {
 
 function fillBrandSelects() {
   const def = activeBrandId() || (App.brands[0] ? String(App.brands[0].id) : "");
-  [["uBrand", false], ["bBrand", false], ["pBrand", true], ["cBrand", true]].forEach(([id, allowAll]) => {
+  [["uBrand", false], ["roBrand", true], ["bBrand", false], ["pBrand", true], ["cBrand", true]].forEach(([id, allowAll]) => {
     const select = $(id);
     select.innerHTML = "";
     if (allowAll) {
@@ -131,13 +135,18 @@ async function loadAll() {
   const q = qs({ brand_id: brand });
   tableSkeleton($("tbody"), 7);
   try {
-    const [users, branches, products, pics] = await Promise.all([
+    const [users, roles, perms, branches, products, pics] = await Promise.all([
       api("/users" + q),
+      api("/roles"),
+      permGrid ? Promise.resolve(permGrid) : api("/roles/permissions"),
       api("/branches" + q),
       api("/products" + q),
       api("/pics" + q)
     ]);
     data.users = users;
+    data.roles = roles;
+    permGrid = perms;
+    fillRoleSelects();
     data.branches = branches;
     data.products = products;
     data.pics = pics;
@@ -161,7 +170,7 @@ function renderTabs() {
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", active ? "true" : "false");
     btn.append(icon_(t.icon), el("span", "", t.label));
-    const count = t.key === "mapping" ? data.users.filter((u) => SCOPED_ROLES.includes(u.role)).length : data[t.key].length;
+    const count = t.key === "mapping" ? data.users.filter(isScoped).length : data[t.key].length;
     btn.appendChild(el("span", "tab-count", formatNumber(count)));
     btn.addEventListener("click", () => {
       if (state.tab === t.key) return;
@@ -208,6 +217,7 @@ function filtered() {
       if (state.role && r.role !== state.role) return false;
       return !q || r.username.includes(q);
     }
+    if (state.tab === "roles") return !q || r.name.toLowerCase().includes(q);
     if (state.tab === "branches") return !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q);
     if (state.tab === "products") return !q || r.name.toLowerCase().includes(q) || (r.unit || "").toLowerCase().includes(q);
     if (state.tab === "pics") {
@@ -258,6 +268,33 @@ function actionCell(buttons) {
   return td;
 }
 
+async function forceLogout(u) {
+  if (!(await confirmDialog("Paksa logout " + u.username + "? Sesi di " + (u.session_device || "perangkat lain") + " langsung ditutup dan user bisa login lagi dari perangkat mana pun.", { danger: true, confirmLabel: "Ya, Paksa Logout" }))) return;
+  try {
+    await api("/users/" + u.id + "/force-logout", { method: "POST" });
+    showToast(u.username + " sudah dikeluarkan.");
+    await loadAll();
+  } catch (err) {
+    if (err.status !== 401) showToast(err.message, true);
+  }
+}
+
+function isWhBrand(brandId) {
+  const b = App.brands.find((x) => String(x.id) === String(brandId));
+  return !!b && b.code === "DC";
+}
+
+function toggleWhField() {
+  $("bWhField").hidden = !isWhBrand($("bBrand").value);
+}
+
+function whCodeCell(r) {
+  const td = el("td");
+  if (r.wh_code) td.appendChild(el("span", "wh-code", r.wh_code));
+  else td.appendChild(el("span", "muted", r.brand && r.brand.code === "DC" ? "Belum diatur" : "-"));
+  return td;
+}
+
 function renderRow(r) {
   const tr = el("tr");
   if (state.tab === "users") {
@@ -267,17 +304,25 @@ function renderRow(r) {
     name.appendChild(n);
     if (self) name.appendChild(el("span", "you-tag", "kamu"));
     const role = el("td");
-    role.appendChild(el("span", "role-badge role-" + r.role, r.role));
+    role.appendChild(roleBadge(r.role));
     const branches = el("td");
-    if (SCOPED_ROLES.includes(r.role)) {
+    if (isScoped(r)) {
       const span = el("span", r.branches.length ? "cell-main" : "overdue", r.branches.length ? r.branches.length + " cabang" : "Belum di-mapping");
       span.title = r.branches.map((b) => b.name).join(", ");
       branches.appendChild(span);
     } else {
-      branches.appendChild(el("span", "muted", r.role === "PIC" ? "Semua cabang brand" : "Semua cabang"));
+      branches.appendChild(el("span", "muted", r.role === MASTER_ROLE ? "Semua cabang" : "Semua cabang brand"));
     }
     const status = el("td");
-    status.appendChild(badge(r.is_active ? { label: "Aktif", tone: "green" } : { label: "Nonaktif", tone: "slate" }));
+    const stBox = el("div", "status-stack");
+    stBox.appendChild(badge(r.is_active ? { label: "Aktif", tone: "green" } : { label: "Nonaktif", tone: "slate" }));
+    if (r.session_active) {
+      const on = el("span", "online-tag");
+      on.append(el("span", "online-dot"), el("span", "", "Online"));
+      on.title = (r.session_device || "Perangkat lain") + (r.session_seen_at ? " • aktif " + timeAgo(r.session_seen_at) : "");
+      stBox.appendChild(on);
+    }
+    status.appendChild(stBox);
     const last = el("td", "cell-sub", r.last_login_at ? formatDateTime(r.last_login_at) : "Belum pernah");
     tr.append(
       name,
@@ -289,7 +334,30 @@ function renderRow(r) {
       actionCell([
         ["edit", "Edit user", () => openForm("users", r), false, self],
         ["key", "Reset password", () => openReset(r), false, false],
+        ["logout", self ? "Akun kamu sendiri" : r.session_active ? "Paksa logout (" + (r.session_device || "perangkat lain") + ")" : "Tidak sedang login", () => forceLogout(r), false, self || !r.session_active],
         ["delete", "Hapus user", () => remove("users", r, r.username), true, self]
+      ])
+    );
+  } else if (state.tab === "roles") {
+    const name = el("td");
+    name.appendChild(roleBadge(r.name, r.is_locked));
+    const perms = el("td");
+    if (r.is_locked) perms.appendChild(el("span", "cell-main", "Semua akses + Administrator"));
+    else if (!r.permissions.length) perms.appendChild(el("span", "muted", "Belum ada hak akses"));
+    else {
+      const box = el("div", "perm-chips");
+      r.permissions.forEach((p) => box.appendChild(el("span", "perm-chip", permLabel(p))));
+      perms.appendChild(box);
+    }
+    const used = r.user_count > 0;
+    tr.append(
+      name,
+      brandCell(r.brand, "Semua brand"),
+      perms,
+      el("td", "num", formatNumber(r.user_count)),
+      actionCell([
+        ["edit", r.is_locked ? "Role Master tidak bisa diubah" : "Edit role", () => openForm("roles", r), false, r.is_locked],
+        ["delete", r.is_locked ? "Role Master tidak bisa dihapus" : used ? "Masih dipakai " + r.user_count + " user" : "Hapus role", () => remove("roles", r, r.name), true, r.is_locked || used]
       ])
     );
   } else if (state.tab === "branches") {
@@ -297,6 +365,7 @@ function renderRow(r) {
       el("td", "doc-no mono", r.code),
       el("td", "cell-main", r.name),
       brandCell(r.brand),
+      whCodeCell(r),
       actionCell([
         ["edit", "Edit cabang", () => openForm("branches", r)],
         ["delete", "Hapus cabang", () => remove("branches", r, r.name), true]
@@ -337,19 +406,23 @@ function openModal(title, submitLabel, onSubmit, focusId) {
   $("modalTitle").textContent = title;
   $("modalSubmit").textContent = submitLabel;
   modalSubmit = onSubmit;
-  $("modal").hidden = false;
+  openOverlay($("modal"));
   document.documentElement.classList.add("no-scroll");
   document.body.classList.add("no-scroll");
   if (focusId) setTimeout(() => $(focusId).focus(), 50);
 }
 
 function closeModal() {
-  $("modal").hidden = true;
-  document.querySelector(".modal-card").classList.remove("wide");
-  $("modalSubmit").hidden = false;
-  $("modalSubmit").disabled = false;
-  $("modalCancel").textContent = "Batal";
+  const modal = $("modal");
+  if (modal.hidden || modal.classList.contains("closing")) return;
   modalSubmit = null;
+  closeOverlay(modal, () => {
+    modal.hidden = true;
+    document.querySelector(".modal-card").classList.remove("wide");
+    $("modalSubmit").hidden = false;
+    $("modalSubmit").disabled = false;
+    $("modalCancel").textContent = "Batal";
+  });
   document.documentElement.classList.remove("no-scroll");
   document.body.classList.remove("no-scroll");
 }
@@ -365,8 +438,103 @@ function require_(id, msg) {
   return true;
 }
 
+function isScoped(u) {
+  return u.role !== MASTER_ROLE && !(u.permissions || []).includes("branch.all");
+}
+
+function findRole(name) {
+  return data.roles.find((r) => r.name === name) || null;
+}
+
+function roleIsScoped(name) {
+  const r = findRole(name);
+  return !!r && !r.is_locked && !r.permissions.includes("branch.all");
+}
+
+function permLabel(key) {
+  const p = (permGrid ? permGrid.flat : []).find((x) => x.key === key);
+  return p ? p.label : key;
+}
+
+function roleBadge(name, locked) {
+  const b = el("span", "role-badge role-" + String(name).replace(/[^A-Za-z0-9_-]/g, "_"));
+  if (locked) b.appendChild(icon_("lock"));
+  b.appendChild(el("span", "", name));
+  return b;
+}
+
+function fillOptions(select, items, keep) {
+  const prev = select.value;
+  select.innerHTML = "";
+  items.forEach(([value, label]) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    select.appendChild(opt);
+  });
+  if (keep && items.some(([v]) => v === prev)) select.value = prev;
+}
+
+function fillRoleSelects() {
+  const roles = data.roles.map((r) => [r.name, (ROLE_LABELS[r.name] && ROLE_LABELS[r.name] !== r.name ? r.name + " (" + ROLE_LABELS[r.name] + ")" : r.name) + (r.brand ? " • " + r.brand.name : "")]);
+  fillOptions($("fRole"), [["", "Semua role"]].concat(data.roles.map((r) => [r.name, r.name])), true);
+  if (state.role && !data.roles.some((r) => r.name === state.role)) state.role = "";
+  $("fRole").value = state.role;
+  fillOptions($("uRole"), roles, true);
+}
+
 function toggleUserBrand() {
-  $("uBrandField").hidden = $("uRole").value === "Master";
+  const role = findRole($("uRole").value);
+  const master = !role || role.is_locked;
+  $("uBrandField").hidden = master;
+  const fixed = !master && role.brand;
+  if (fixed) $("uBrand").value = String(role.brand.id);
+  $("uBrand").disabled = !!fixed;
+  $("uBrandHint").hidden = !fixed;
+  $("uBrandHint").textContent = fixed ? "Role " + role.name + " khusus brand " + role.brand.name + "." : "";
+}
+
+function renderPermChecks(selected) {
+  const box = $("roPerms");
+  box.innerHTML = "";
+  const table = el("table", "perm-grid");
+  const thead = el("thead");
+  const hr = el("tr");
+  hr.appendChild(el("th", "perm-desc", "Menu"));
+  permGrid.columns.forEach((c) => hr.appendChild(el("th", "", c.label)));
+  thead.appendChild(hr);
+  table.appendChild(thead);
+  const tbody = el("tbody");
+  permGrid.groups.forEach((g) => {
+    const gr = el("tr", "perm-group");
+    const gd = el("td", "", g.label);
+    gd.colSpan = permGrid.columns.length + 1;
+    gr.appendChild(gd);
+    tbody.appendChild(gr);
+    g.rows.forEach((row) => {
+      const tr = el("tr");
+      tr.appendChild(el("td", "perm-desc", row.label));
+      permGrid.columns.forEach((c) => {
+        const td = el("td", "perm-cell");
+        const key = row.cells[c.key];
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        if (key) {
+          input.value = key;
+          input.checked = selected.includes(key);
+          input.setAttribute("aria-label", permLabel(key));
+        } else {
+          input.disabled = true;
+          input.tabIndex = -1;
+        }
+        td.appendChild(input);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  });
+  table.appendChild(tbody);
+  box.appendChild(table);
 }
 
 function openForm(entity, rec) {
@@ -380,20 +548,21 @@ function openForm(entity, rec) {
     $("uUsernameField").querySelector(".hint").hidden = edit;
     $("uPasswordField").hidden = edit;
     $("uPassword").value = "";
-    $("uRole").value = edit ? rec.role : "SM";
+    const firstRole = data.roles.find((r) => !r.is_locked) || data.roles[0];
+    $("uRole").value = edit ? rec.role : firstRole ? firstRole.name : "";
     $("uBrand").value = edit && rec.brand ? String(rec.brand.id) : def;
     $("uActiveField").hidden = !edit;
     $("uActive").checked = edit ? rec.is_active : true;
     toggleUserBrand();
     openModal(edit ? "Edit user " + rec.username : "Tambah user", edit ? "Simpan perubahan" : "Tambah user", async () => {
       const role = $("uRole").value;
-      const brandId = role === "Master" ? null : Number($("uBrand").value) || null;
-      if (role !== "Master" && !brandId) {
+      const brandId = role === MASTER_ROLE ? null : Number($("uBrand").value) || null;
+      if (role !== MASTER_ROLE && !brandId) {
         showToast("Pilih brand dulu ya.", true);
         return;
       }
       if (edit) {
-        if (rec.role !== role && SCOPED_ROLES.includes(rec.role) && !SCOPED_ROLES.includes(role) && rec.branches.length) {
+        if (rec.role !== role && isScoped(rec) && !roleIsScoped(role) && rec.branches.length) {
           if (!(await confirmDialog("Mapping cabang " + rec.username + " akan dihapus karena role " + role + " tidak pakai mapping. Lanjut?", { danger: true, confirmLabel: "Ya, Lanjut" }))) return;
         }
         await api("/users/" + rec.id, { method: "PATCH", json: { role, brand_id: brandId, is_active: $("uActive").checked } });
@@ -413,20 +582,59 @@ function openForm(entity, rec) {
           return;
         }
         await api("/users", { method: "POST", json: { username, password: $("uPassword").value, role, brand_id: brandId } });
-        showToast("User " + username + " ditambahkan." + (SCOPED_ROLES.includes(role) ? " Jangan lupa atur mapping cabangnya." : ""));
+        showToast("User " + username + " ditambahkan." + (roleIsScoped(role) ? " Jangan lupa atur mapping cabangnya." : ""));
       }
       closeModal();
       await loadAll();
     }, edit ? "uRole" : "uUsername");
   }
 
+  if (entity === "roles") {
+    $("roName").value = edit ? rec.name : "";
+    $("roBrand").value = edit && rec.brand ? String(rec.brand.id) : "";
+    renderPermChecks(edit ? rec.permissions : []);
+    document.querySelector(".modal-card").classList.add("wide");
+    openModal(edit ? "Edit role " + rec.name : "Tambah role", edit ? "Simpan perubahan" : "Tambah role", async () => {
+      if (!require_("roName", "Isi nama role dulu ya.")) return;
+      const name = $("roName").value.trim().replace(/\s+/g, " ");
+      if (!/^[A-Za-z0-9 ._-]{1,50}$/.test(name)) {
+        $("roName").classList.add("invalid");
+        showToast("Nama role cuma boleh huruf, angka, spasi, titik, strip, atau underscore.", true);
+        return;
+      }
+      const brandId = Number($("roBrand").value) || null;
+      const permissions = Array.from($("roPerms").querySelectorAll("input:checked:not(:disabled)")).map((i) => i.value);
+      if (edit) {
+        if (rec.user_count && rec.name !== name && !(await confirmDialog("Role " + rec.name + " dipakai " + rec.user_count + " user. Nama role mereka ikut berubah jadi " + name + ". Lanjut?", { confirmLabel: "Ya, Lanjut" }))) return;
+        await api("/roles/" + rec.id, { method: "PATCH", json: Object.assign({ name, permissions }, brandId ? { brand_id: brandId } : { clear_brand: true }) });
+        showToast("Role " + name + " diperbarui.");
+      } else {
+        await api("/roles", { method: "POST", json: { name, brand_id: brandId, permissions } });
+        showToast("Role " + name + " ditambahkan.");
+      }
+      closeModal();
+      await loadAll();
+    }, "roName");
+  }
+
   if (entity === "branches") {
     $("bCode").value = edit ? rec.code : "";
     $("bName").value = edit ? rec.name : "";
     $("bBrand").value = edit && rec.brand ? String(rec.brand.id) : def;
+    $("bWhCode").value = edit ? rec.wh_code || "" : "";
+    toggleWhField();
     openModal(edit ? "Edit cabang" : "Tambah cabang", edit ? "Simpan perubahan" : "Tambah cabang", async () => {
       if (!require_("bCode", "Isi kode cabang dulu ya.") || !require_("bName", "Isi nama cabang dulu ya.") || !require_("bBrand", "Pilih brand dulu ya.")) return;
       const body = { code: $("bCode").value.trim(), name: $("bName").value.trim(), brand_id: Number($("bBrand").value) };
+      if (!$("bWhField").hidden) {
+        const wh = $("bWhCode").value.trim().toUpperCase();
+        if (wh && !/^[A-Z]$/.test(wh)) {
+          $("bWhCode").classList.add("invalid");
+          showToast("Kode barcode gudang harus 1 huruf (A-Z).", true);
+          return;
+        }
+        body.wh_code = wh;
+      }
       if (edit) await api("/branches/" + rec.id, { method: "PATCH", json: body });
       else await api("/branches", { method: "POST", json: body });
       showToast("Cabang " + body.name + (edit ? " diperbarui." : " ditambahkan."));
@@ -492,7 +700,7 @@ function openReset(rec) {
 }
 
 async function remove(entity, rec, label) {
-  const names = { users: "user", branches: "cabang", products: "produk", pics: "PIC" };
+  const names = { users: "user", roles: "role", branches: "cabang", products: "produk", pics: "PIC" };
   if (!(await confirmDialog("Hapus " + names[entity] + " " + label + "? Tindakan ini tidak bisa dibatalkan.", { danger: true, confirmLabel: "Ya, Hapus" }))) return;
   try {
     await api("/" + entity + "/delete", { method: "POST", json: { ids: [rec.id] } });
@@ -505,7 +713,7 @@ async function remove(entity, rec, label) {
 
 function mapUsers() {
   const q = $("mapUserSearch").value.trim().toLowerCase();
-  return data.users.filter((u) => SCOPED_ROLES.includes(u.role) && (!q || u.username.includes(q)));
+  return data.users.filter((u) => isScoped(u) && (!q || u.username.includes(q)));
 }
 
 function renderMapUsers() {
@@ -515,7 +723,7 @@ function renderMapUsers() {
   $("mapUserMeta").textContent = formatNumber(users.length) + " user";
   if (!users.length) {
     const li = el("li");
-    li.appendChild(emptyBlock("group", "Belum ada user SM, AM, atau AMKA."));
+    li.appendChild(emptyBlock("group", "Belum ada user yang perlu mapping cabang."));
     list.appendChild(li);
     return;
   }
@@ -631,6 +839,34 @@ async function saveMapping() {
 }
 
 const UPLOAD = {
+  users: {
+    noun: "user",
+    endpoint: "/users/bulk",
+    allowAll: false,
+    cols: {
+      username: ["username", "user", "nama user", "email"],
+      password: ["password", "kata sandi", "sandi"],
+      role: ["role", "jabatan"],
+      brand: ["brand"],
+      branches: ["cabang", "branch", "branches", "kode cabang", "branch code"]
+    },
+    required: { username: "Username", password: "Password", role: "Role" },
+    preview: [["Username", "username"], ["Password", "passMask"], ["Role", "role"], ["Brand", "brandName"], ["Cabang", "branchText"]],
+    template: {
+      file: "Template_Upload_User.xlsx",
+      sheet: "User",
+      headers: ["Username", "Password", "Role", "Brand", "Cabang"],
+      widths: [22, 16, 12, 24, 36],
+      rows: [
+        ["sm.cibubur", "rahasia123", "SM", "Almaz Fried Chicken", "AFC01"],
+        ["am.kebuli2", "rahasia123", "AM", "Kebuli Abuya", "KBA01, KBA02"],
+        ["pic.dc", "rahasia123", "PIC", "Distribution Center", ""]
+      ]
+    },
+    prepare: prepareUserRow,
+    key: (it) => it.username,
+    item: (r) => ({ username: r.username, password: r.password, role: r.role, brand_id: r.brand_id, branch_ids: r.branch_ids })
+  },
   products: {
     noun: "produk",
     endpoint: "/products/bulk",
@@ -845,7 +1081,9 @@ function computeUpload() {
         r._reason = missing[1] + " kosong";
       }
     }
-    if (r._status === "ok") {
+    if (r._status === "ok" && conf.prepare) {
+      conf.prepare(r, selBrand);
+    } else if (r._status === "ok") {
       let brand = null;
       if (upload.hasBrandCol && r.brand) {
         const res = resolveBrand(r.brand, conf.allowAll);
@@ -898,7 +1136,9 @@ function computeUpload() {
   if (counts.dup) summary.appendChild(badge({ label: formatNumber(counts.dup) + " dobel", tone: "amber" }));
   if (counts.invalid) summary.appendChild(badge({ label: formatNumber(counts.invalid) + " tidak valid", tone: "red" }));
 
-  $("upBrandHint").textContent = conf.required.brand
+  $("upBrandHint").textContent = upload.entity === "users"
+    ? "Brand diambil dari kolom Brand di file. Baris yang kolom Brand-nya kosong pakai brand di atas. Role Master dan role yang khusus satu brand tidak perlu diisi."
+    : conf.required.brand
     ? "Brand diambil dari kolom Brand di file. Isi kolom Brand harus sama dengan nama brand di sistem (contoh: Almaz Fried Chicken, Kebuli Abuya, Distribution Center)."
     : upload.hasBrandCol
       ? "Brand diambil dari kolom Brand di file. Baris yang kolom Brand-nya kosong pakai brand di atas."
@@ -930,6 +1170,55 @@ function computeUpload() {
 
   $("modalSubmit").disabled = !upload.valid.length;
   $("modalSubmit").textContent = upload.valid.length ? "Import " + formatNumber(upload.valid.length) + " " + conf.noun : "Import";
+}
+
+function prepareUserRow(r, selBrand) {
+  const fail = (reason) => { r._status = "invalid"; r._reason = reason; };
+  r.username = r.username.toLowerCase().replace(/@abuyagroup\.com$/, "").trim();
+  r.passMask = r.password ? "•".repeat(Math.min(r.password.length, 8)) : "";
+  if (!/^[a-z0-9._-]{3,50}$/.test(r.username)) return fail("Username harus 3-50 karakter huruf kecil, angka, titik, strip, atau underscore");
+  if (data.users.some((u) => u.username === r.username)) return fail("Username sudah dipakai");
+  if (r.password.length < 6 || r.password.length > 72) return fail("Password harus 6-72 karakter");
+  const role = data.roles.find((x) => x.name.toLowerCase() === r.role.trim().toLowerCase());
+  if (!role) return fail("Role \"" + r.role + "\" tidak ditemukan");
+  r.role = role.name;
+  let brand = null;
+  if (role.is_locked) {
+    brand = { id: null, name: "-" };
+  } else {
+    let fromFile = null;
+    if (r.brand) {
+      const res = resolveBrand(r.brand, false);
+      if (!res.ok) return fail("Brand \"" + r.brand + "\" tidak dikenal");
+      fromFile = res;
+    }
+    if (role.brand) {
+      if (fromFile && fromFile.id !== role.brand.id) return fail("Role " + role.name + " khusus brand " + role.brand.name);
+      brand = { id: role.brand.id, name: role.brand.name };
+    } else {
+      brand = fromFile || (selBrand ? { id: selBrand.id, name: selBrand.name } : null);
+      if (!brand) return fail("Brand kosong");
+    }
+  }
+  r.brand_id = brand.id;
+  r.brandName = brand.name;
+  r.branch_ids = [];
+  r.branchText = "-";
+  const tokens = (r.branches || "").split(/[,;\n]+/).map((t) => t.trim()).filter(Boolean);
+  if (!tokens.length) return;
+  if (!roleIsScoped(role.name)) {
+    r.branchText = "Diabaikan (role lihat semua cabang)";
+    return;
+  }
+  const picked = [];
+  for (const t of tokens) {
+    const low = t.toLowerCase();
+    const b = data.branches.find((x) => x.brand && x.brand.id === brand.id && (x.code.toLowerCase() === low || x.name.toLowerCase() === low));
+    if (!b) return fail("Cabang \"" + t + "\" tidak ada di brand " + brand.name);
+    if (!picked.includes(b)) picked.push(b);
+  }
+  r.branch_ids = picked.map((b) => b.id);
+  r.branchText = picked.map((b) => b.code).join(", ");
 }
 
 function openUpload(entity) {

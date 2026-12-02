@@ -28,9 +28,14 @@ const SHIPPINGS = [
 const NAV_ITEMS = [
   { section: "Utama" },
   { key: "dashboard", href: "dashboard.html", icon: "space_dashboard", label: "Dashboard" },
+  { key: "log", href: "log.html", icon: "history", label: "Log", perm: "log.view" },
   { section: "Approval" },
-  { key: "purchase-request", href: "purchase-request.html", icon: "request_quote", label: "Purchase Request", badge: true },
-  { key: "purchase-order", href: "purchase-order.html", icon: "receipt_long", label: "Purchase Order" },
+  { key: "purchase-request", href: "purchase-request.html", icon: "request_quote", label: "Purchase Request", badge: true, perm: "pr.view" },
+  { key: "purchase-order", href: "purchase-order.html", icon: "receipt_long", label: "Purchase Order", perm: "po.view" },
+  { section: "ABWarehouse" },
+  { key: "wh-opname", href: "wh-opname.html", icon: "inventory", label: "Stock Opname", perm: "wh.session.view|wh.count.input" },
+  { key: "wh-structure", href: "wh-structure.html", icon: "shelves", label: "Struktur Gudang", perm: "wh.structure.view" },
+  { key: "wh-products", href: "wh-products.html", icon: "barcode", label: "Produk Gudang", perm: "wh.product.view" },
   { section: "Master", master: true },
   { key: "administrator", href: "administrator.html", icon: "admin_panel_settings", label: "Administrator", master: true }
 ];
@@ -80,9 +85,12 @@ function renderShell() {
 
   const brandBox = el("div", "sidebar-brand");
   const icon = el("div", "brand-icon");
-  icon.appendChild(icon_("hub"));
+  const logoImg = el("img");
+  logoImg.src = "assets/abi.png";
+  logoImg.alt = "Abuya Berkah Indonesia";
+  icon.appendChild(logoImg);
   const text = el("div", "brand-text");
-  text.append(el("span", "brand-name", "Abuya Portal"), el("span", "brand-sub", "Approval Layer"));
+  text.append(el("span", "brand-name", "Abuya Portal"), el("span", "brand-sub", "Centralized"));
   brandBox.append(icon, text);
   sidebar.appendChild(brandBox);
 
@@ -105,6 +113,7 @@ function renderShell() {
     }
     const a = el("a", "nav-item" + (item.key === active ? " active" : "") + (item.master ? " master-only" : ""));
     if (item.master) a.hidden = true;
+    if (item.perm) a.dataset.perm = item.perm;
     a.href = item.href;
     a.append(icon_(item.icon), el("span", "", item.label));
     if (item.badge) {
@@ -136,11 +145,14 @@ function renderShell() {
   const chip = el("span", "brand-chip");
   chip.id = "brandChip";
   chip.hidden = true;
-  left.append(menu, chip);
+  const topLogo = el("img", "top-logo");
+  topLogo.src = "assets/abi.png";
+  topLogo.alt = "Abuya Berkah Indonesia";
+  left.append(menu, topLogo, chip);
 
   const right = el("div", "topbar-right");
   const pill = el("div", "status-pill");
-  pill.append(el("span", "status-dot"), el("span", "", "Sistem Normal"));
+  pill.append(el("span", "status-dot"), el("span", "", "Online"));
 
   const userMenu = el("div", "user-menu");
   const userBtn = el("button", "user-btn");
@@ -176,7 +188,7 @@ function renderShell() {
   const footer = $("footer");
   footer.innerHTML = "";
   footer.append(
-    el("span", "", "© " + new Date().getFullYear() + " PT. Abuya Berkah Sejahtera"),
+    el("span", "", "© " + new Date().getFullYear() + " PT. Abuya Berkah Indonesia"),
     el("span", "", "Kebuli Abuya • Almaz Fried Chicken")
   );
 }
@@ -234,6 +246,16 @@ function renderUserShell() {
 
   const chip = $("brandChip");
   document.querySelectorAll(".master-only").forEach((n) => { n.hidden = u.role !== "Master"; });
+  document.querySelectorAll("[data-perm]").forEach((n) => { n.hidden = !n.dataset.perm.split("|").some((p) => can(u, p)); });
+  document.querySelectorAll(".nav .nav-label:not(.master-only)").forEach((lbl) => {
+    let n = lbl.nextElementSibling;
+    let any = false;
+    while (n && !n.classList.contains("nav-label")) {
+      if (!n.hidden) any = true;
+      n = n.nextElementSibling;
+    }
+    lbl.hidden = !any;
+  });
   if (u.role === "Master") {
     const select = $("brandSelect");
     select.innerHTML = "";
@@ -274,14 +296,26 @@ function activeBrand() {
   return id ? App.brands.find((b) => String(b.id) === id) || null : null;
 }
 
+function can(user, perm) {
+  return !!user && (user.permissions || []).includes(perm);
+}
+
+function isBranchScoped(user) {
+  return !!user && user.role !== "Master" && !can(user, "branch.all");
+}
+
+function canReviewPR(user) {
+  return ["pr.approve", "pr.reject", "pr.update"].some((p) => can(user, p));
+}
+
 function canCreatePR(user) {
-  if (!["SM", "AMKA", "Master"].includes(user.role)) return false;
-  if (["SM", "AM", "AMKA"].includes(user.role) && !(user.branches || []).length) return false;
+  if (!can(user, "pr.create")) return false;
+  if (isBranchScoped(user) && !(user.branches || []).length) return false;
   return true;
 }
 
 function hasNoMapping(user) {
-  return ["SM", "AM", "AMKA"].includes(user.role) && !(user.branches || []).length;
+  return isBranchScoped(user) && !(user.branches || []).length;
 }
 
 async function loadPendingBadge() {
@@ -335,8 +369,9 @@ async function api(path, options = {}) {
   }
 
   if (res.status === 401) {
+    const body = await res.json().catch(() => ({}));
     clearToken();
-    storageSet(sessionStorage, LOGOUT_REASON_KEY, "Sesi login kamu sudah tidak valid. Silakan login lagi.");
+    storageSet(sessionStorage, LOGOUT_REASON_KEY, typeof body.detail === "string" && body.detail !== "Belum login." ? body.detail : "Sesi login kamu sudah tidak valid. Silakan login lagi.");
     window.location.replace(LOGIN_PAGE);
     const err = new Error("Sesi berakhir.");
     err.status = 401;
@@ -500,6 +535,23 @@ function fillBranchSelect(select, branches, value, allLabel) {
   return select.value;
 }
 
+function openOverlay(node) {
+  clearTimeout(node._closeTimer);
+  node.hidden = false;
+  node.classList.remove("closing");
+  requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add("show")));
+}
+
+function closeOverlay(node, done) {
+  node.classList.remove("show");
+  node.classList.add("closing");
+  clearTimeout(node._closeTimer);
+  node._closeTimer = setTimeout(() => {
+    node.classList.remove("closing");
+    if (done) done();
+  }, 200);
+}
+
 function confirmDialog(message, opts = {}) {
   return new Promise((resolve) => {
     const backdrop = el("div", "confirm-backdrop");
@@ -513,14 +565,34 @@ function confirmDialog(message, opts = {}) {
     const ok = el("button", "btn " + (opts.danger ? "btn-danger-solid" : "btn-primary"), opts.confirmLabel || "Ya, Lanjutkan");
     ok.type = "button";
     actions.append(cancel, ok);
-    card.append(p, actions);
+    card.appendChild(p);
+    let typed = null;
+    if (opts.typeToConfirm) {
+      const word = opts.typeToConfirm;
+      const box = el("div", "confirm-type");
+      box.appendChild(el("span", "", "Ketik " + word + " untuk lanjut"));
+      typed = el("input", "input");
+      typed.autocomplete = "off";
+      typed.spellcheck = false;
+      typed.placeholder = word;
+      box.appendChild(typed);
+      card.appendChild(box);
+      ok.disabled = true;
+      typed.addEventListener("input", () => { ok.disabled = typed.value.trim().toUpperCase() !== word; });
+      typed.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled) ok.click(); });
+    }
+    card.appendChild(actions);
     backdrop.appendChild(card);
     document.body.appendChild(backdrop);
-    ok.focus();
+    openOverlay(backdrop);
+    (typed || ok).focus();
 
+    let settled = false;
     const close = (val) => {
+      if (settled) return;
+      settled = true;
       document.removeEventListener("keydown", onKey);
-      backdrop.remove();
+      closeOverlay(backdrop, () => backdrop.remove());
       resolve(val);
     };
     const onKey = (e) => {
@@ -533,6 +605,358 @@ function confirmDialog(message, opts = {}) {
       if (e.target === backdrop) close(false);
     });
   });
+}
+
+function createDocDeleter(opts) {
+  const enabled = !!App.user && App.user.role === "Master";
+  const selected = new Map();
+  let pageRows = [];
+  let total = 0;
+  let headBox = null;
+  const self = { enabled, columns: (n) => (enabled ? n + 1 : n) };
+  if (!enabled) {
+    self.headCell = () => {};
+    self.rowCell = () => null;
+    self.rowButton = () => null;
+    self.setPage = () => {};
+    return self;
+  }
+
+  const panel = document.querySelector(".table-panel");
+  const bar = el("div", "bulk-bar");
+  bar.hidden = true;
+  const info = el("span", "bulk-info");
+  const clear = el("button", "btn btn-sm btn-ghost", "Batal pilih");
+  clear.type = "button";
+  const delSel = el("button", "btn btn-sm btn-danger-solid");
+  delSel.type = "button";
+  delSel.append(icon_("delete"), el("span", "", "Hapus terpilih"));
+  bar.append(icon_("checklist"), info, el("span", "bulk-spacer"), clear, delSel);
+  panel.insertBefore(bar, panel.querySelector(".table-wrap"));
+
+  const delAll = el("button", "btn btn-danger");
+  delAll.type = "button";
+  delAll.append(icon_("delete_sweep"), el("span", "", "Hapus Semua"));
+  delAll.disabled = true;
+  document.querySelector(".page-actions").prepend(delAll);
+
+  const syncUI = () => {
+    bar.hidden = !selected.size;
+    info.textContent = formatNumber(selected.size) + " " + opts.noun + " dipilih";
+    if (headBox) {
+      const onPage = pageRows.filter((r) => selected.has(r.id)).length;
+      headBox.checked = !!pageRows.length && onPage === pageRows.length;
+      headBox.indeterminate = onPage > 0 && onPage < pageRows.length;
+      headBox.disabled = !pageRows.length;
+    }
+    document.querySelectorAll("input.row-check").forEach((c) => { c.checked = selected.has(Number(c.value)); });
+    delAll.disabled = !total;
+  };
+
+  const run = async (body, message, typeWord) => {
+    if (!(await confirmDialog(message, { danger: true, confirmLabel: "Ya, Hapus", typeToConfirm: typeWord }))) return;
+    try {
+      const res = await api(opts.endpoint, { method: "POST", json: body });
+      const parts = [formatNumber(res.deleted_pr) + " PR"];
+      if (res.deleted_po) parts.push(formatNumber(res.deleted_po) + " PO");
+      showToast(parts.join(" dan ") + " dihapus.");
+      selected.clear();
+      syncUI();
+      loadPendingBadge();
+      await opts.onDone();
+    } catch (err) {
+      if (err.status !== 401) showToast(err.message, true);
+    }
+  };
+
+  const pairNote = opts.noun === "PR" ? " PO pasangannya ikut terhapus." : " PR asalnya ikut terhapus.";
+
+  clear.addEventListener("click", () => { selected.clear(); syncUI(); });
+  delSel.addEventListener("click", () => {
+    const ids = Array.from(selected.keys());
+    const msg = ids.length === 1
+      ? "Hapus " + selected.get(ids[0]) + "?" + pairNote + " Tindakan ini tidak bisa dibatalkan."
+      : "Hapus " + formatNumber(ids.length) + " " + opts.noun + " yang dipilih?" + pairNote + " Tindakan ini tidak bisa dibatalkan.";
+    run({ ids }, msg, ids.length > 1 ? "HAPUS" : null);
+  });
+  delAll.addEventListener("click", () => {
+    const f = opts.filters();
+    const body = { all: true };
+    Object.keys(f).forEach((k) => {
+      const v = f[k];
+      if (v === "" || v === null || v === undefined) return;
+      body[k] = k === "branch_id" || k === "brand_id" ? (k === "branch_id" ? [Number(v)] : Number(v)) : v;
+    });
+    const filtered = Object.keys(body).some((k) => k !== "all" && k !== "brand_id");
+    const msg = "Hapus " + (filtered ? "semua " + formatNumber(total) + " " + opts.noun + " yang cocok dengan filter sekarang?" : "SEMUA " + formatNumber(total) + " " + opts.noun + (body.brand_id ? " di brand ini?" : "?")) + pairNote + " Tindakan ini tidak bisa dibatalkan.";
+    run(body, msg, "HAPUS");
+  });
+
+  self.headCell = () => {
+    const row = document.querySelector(".table-panel thead tr");
+    const th = el("th", "sel-col");
+    headBox = el("input", "row-check-all");
+    headBox.type = "checkbox";
+    headBox.setAttribute("aria-label", "Pilih semua di halaman ini");
+    headBox.addEventListener("change", () => {
+      pageRows.forEach((r) => { if (headBox.checked) selected.set(r.id, r.label); else selected.delete(r.id); });
+      syncUI();
+    });
+    th.appendChild(headBox);
+    row.prepend(th);
+  };
+
+  self.rowCell = (id, label) => {
+    const td = el("td", "sel-col");
+    const box = el("input", "row-check");
+    box.type = "checkbox";
+    box.value = String(id);
+    box.checked = selected.has(id);
+    box.setAttribute("aria-label", "Pilih " + label);
+    box.addEventListener("click", (e) => e.stopPropagation());
+    box.addEventListener("change", () => {
+      if (box.checked) selected.set(id, label);
+      else selected.delete(id);
+      syncUI();
+    });
+    td.addEventListener("click", (e) => { e.stopPropagation(); if (e.target === td) box.click(); });
+    td.appendChild(box);
+    return td;
+  };
+
+  self.rowButton = (id, label) => {
+    const b = el("button", "btn-icon danger");
+    b.type = "button";
+    b.title = "Hapus " + label;
+    b.setAttribute("aria-label", "Hapus " + label);
+    b.appendChild(icon_("delete"));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      run({ ids: [id] }, "Hapus " + label + "?" + pairNote + " Tindakan ini tidak bisa dibatalkan.", null);
+    });
+    return b;
+  };
+
+  self.setPage = (rows, count) => {
+    pageRows = rows;
+    total = count;
+    syncUI();
+  };
+
+  return self;
+}
+
+function canAny(user, perms) {
+  return perms.some((p) => can(user, p));
+}
+
+function formField(label, control, hint) {
+  const f = el("div", "field");
+  const l = el("label", "", label);
+  if (control.id) l.htmlFor = control.id;
+  f.append(l, control);
+  if (hint) f.appendChild(el("span", "hint", hint));
+  return f;
+}
+
+function inputEl(id, opts = {}) {
+  const i = el("input", "input");
+  i.id = id;
+  i.type = opts.type || "text";
+  i.autocomplete = "off";
+  if (opts.placeholder) i.placeholder = opts.placeholder;
+  if (opts.value !== undefined && opts.value !== null) i.value = opts.value;
+  if (opts.maxLength) i.maxLength = opts.maxLength;
+  return i;
+}
+
+function selectEl(id, options, value) {
+  const s = el("select", "select");
+  s.id = id;
+  options.forEach(([v, label]) => {
+    const o = document.createElement("option");
+    o.value = String(v);
+    o.textContent = label;
+    s.appendChild(o);
+  });
+  if (value !== undefined && value !== null) s.value = String(value);
+  return s;
+}
+
+function formModal(opts) {
+  const backdrop = el("div", "modal-backdrop");
+  backdrop.hidden = true;
+  const form = el("form", "modal-card" + (opts.wide ? " wide" : ""));
+  form.noValidate = true;
+  form.setAttribute("role", "dialog");
+  form.setAttribute("aria-modal", "true");
+  const head = el("div", "modal-head");
+  head.appendChild(el("h2", "", opts.title));
+  const x = el("button", "btn-icon");
+  x.type = "button";
+  x.setAttribute("aria-label", "Tutup");
+  x.appendChild(icon_("close"));
+  head.appendChild(x);
+  const body = el("div", "modal-body");
+  (opts.fields || []).forEach((f) => body.appendChild(f));
+  const actions = el("div", "modal-actions");
+  const cancel = el("button", "btn btn-ghost", opts.cancelLabel || "Batal");
+  cancel.type = "button";
+  actions.appendChild(cancel);
+  let submit = null;
+  if (opts.onSubmit) {
+    submit = el("button", "btn " + (opts.danger ? "btn-danger-solid" : "btn-primary"), opts.submitLabel || "Simpan");
+    submit.type = "submit";
+    actions.appendChild(submit);
+  }
+  form.append(head, body, actions);
+  backdrop.appendChild(form);
+  document.body.appendChild(backdrop);
+  body.querySelectorAll("select").forEach(enhanceSelect);
+  body.querySelectorAll('input[type="date"]').forEach(enhanceDate);
+
+  let closed = false;
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKey);
+    document.documentElement.classList.remove("no-scroll");
+    document.body.classList.remove("no-scroll");
+    closeOverlay(backdrop, () => backdrop.remove());
+    if (opts.onClose) opts.onClose();
+  };
+  x.addEventListener("click", close);
+  cancel.addEventListener("click", close);
+  backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) close(); });
+  document.addEventListener("keydown", onKey);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!submit || submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const ok = await opts.onSubmit({ close, body, submit, cancel });
+      if (ok !== false) close();
+    } catch (err) {
+      if (err && err.status !== 401) showToast(err.message || "Gagal menyimpan.", true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  document.documentElement.classList.add("no-scroll");
+  document.body.classList.add("no-scroll");
+  openOverlay(backdrop);
+  setTimeout(() => {
+    const target = opts.focus ? body.querySelector("#" + opts.focus) : body.querySelector("input:not([type=hidden]):not([type=checkbox]), textarea");
+    if (target) target.focus();
+  }, 60);
+  return { close, body, submit, cancel };
+}
+
+function requireValue(input, message) {
+  input.classList.remove("invalid");
+  if (String(input.value || "").trim()) return true;
+  input.classList.add("invalid");
+  input.focus();
+  showToast(message, true);
+  return false;
+}
+
+function progressBar(counted, total) {
+  const box = el("div", "progress");
+  const pct = total ? Math.round((counted / total) * 100) : 0;
+  const track = el("div", "progress-track");
+  const fill = el("div", "progress-fill" + (pct >= 100 ? " done" : ""));
+  fill.style.width = pct + "%";
+  track.appendChild(fill);
+  box.append(track, el("span", "progress-label", formatNumber(counted) + "/" + formatNumber(total) + " • " + pct + "%"));
+  return box;
+}
+
+function formatQty(v) {
+  if (v === null || v === undefined || v === "") return "-";
+  return Number(v).toLocaleString("id-ID", { maximumFractionDigits: 3 });
+}
+
+const WH_STATUSES = [
+  { key: "Aktif", label: "Aktif", tone: "blue" },
+  { key: "Selesai", label: "Selesai", tone: "amber" },
+  { key: "Final", label: "Final", tone: "green" }
+];
+
+function whStatusConf(key) {
+  return WH_STATUSES.find((s) => s.key === key) || { key, label: key, tone: "slate" };
+}
+
+function startPolling(fn, ms) {
+  let timer = null;
+  let running = false;
+  const tick = async () => {
+    if (document.hidden || running) return;
+    running = true;
+    try { await fn(); } catch (e) {} finally { running = false; }
+  };
+  timer = setInterval(tick, ms);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  return () => clearInterval(timer);
+}
+
+const loadedScripts = {};
+
+function loadScript(src) {
+  if (!loadedScripts[src]) {
+    loadedScripts[src] = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = () => { delete loadedScripts[src]; reject(new Error("Library gagal dimuat. Cek koneksi internet lalu coba lagi.")); };
+      document.head.appendChild(s);
+    });
+  }
+  return loadedScripts[src];
+}
+
+const EXCELJS_URL = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+const JSPDF_URL = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+const JSPDF_TABLE_URL = "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js";
+
+async function ensureExcel() {
+  if (typeof ExcelJS === "undefined") await loadScript(EXCELJS_URL);
+}
+
+async function ensurePdf() {
+  if (!window.jspdf) await loadScript(JSPDF_URL);
+  if (!window.jspdf.jsPDF.API.autoTable) await loadScript(JSPDF_TABLE_URL);
+}
+
+async function writeXlsx(sheets, filename) {
+  await ensureExcel();
+  const wb = new ExcelJS.Workbook();
+  const border = { top: { style: "dashed" }, bottom: { style: "dashed" }, left: { style: "dashed" }, right: { style: "dashed" } };
+  sheets.forEach((sh) => {
+    const ws = wb.addWorksheet(sh.name);
+    ws.columns = sh.headers.map((h, i) => ({ header: h, width: (sh.widths && sh.widths[i]) || 14 }));
+    ws.getRow(1).eachCell((cell) => {
+      cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF163E64" } };
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.border = border;
+    });
+    sh.rows.forEach((r) => {
+      const line = ws.addRow(r);
+      line.eachCell({ includeEmpty: true }, (cell) => {
+        cell.font = { name: "Arial", size: 10 };
+        cell.border = border;
+      });
+    });
+    ws.views = [{ state: "frozen", ySplit: 1 }];
+  });
+  const buffer = await wb.xlsx.writeBuffer();
+  saveBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
+}
+
+function safeName(s) {
+  return String(s || "").trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "_");
 }
 
 function showToast(msg, isError) {
@@ -616,7 +1040,7 @@ const PO_EXPORT_HEADERS = ["Purchase Date", "Required Date", "Purchase Number", 
 const PO_EXPORT_MIN_WIDTHS = [13.89, 13.56, 16.78, 11, 7.33, 13.56, 4.55, 12.89, 4.78, 6.11, 14.11];
 
 function canExportPO(user) {
-  return !!user && user.role === "PIC";
+  return can(user, "po.export");
 }
 
 async function downloadPOExcel(rows, filename) {

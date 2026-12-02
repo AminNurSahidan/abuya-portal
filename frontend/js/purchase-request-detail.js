@@ -150,19 +150,9 @@ function renderItems() {
 function renderActions() {
   const box = $("actions");
   box.innerHTML = "";
-  if (!pr.can_edit) return;
-
-  if (App.user.role === "AMKA") {
-    box.append(
-      actionBtn("btn btn-ghost", "save", "Simpan Draft", saveDraft),
-      actionBtn("btn btn-primary", "task_alt", "Approve", approve)
-    );
-  } else {
-    box.append(
-      actionBtn("btn btn-danger", "block", "Tolak", reject),
-      actionBtn("btn btn-primary", "task_alt", "Approve", approve)
-    );
-  }
+  if (pr.can_reject) box.appendChild(actionBtn("btn btn-danger", "block", "Tolak", reject));
+  else if (pr.can_edit) box.appendChild(actionBtn("btn btn-ghost", "save", "Simpan Draft", saveDraft));
+  if (pr.can_approve) box.appendChild(actionBtn("btn btn-primary", "task_alt", "Approve", approve));
 }
 
 function actionBtn(cls, icon, label, fn) {

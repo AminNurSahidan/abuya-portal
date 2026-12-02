@@ -161,7 +161,7 @@ function renderActivity(rows) {
 function renderBranches(rows) {
   const list = $("branchList");
   list.innerHTML = "";
-  const scoped = ["SM", "AM", "AMKA"].includes(App.user.role);
+  const scoped = isBranchScoped(App.user);
   $("branchPanelTitle").textContent = scoped ? "Cabang saya" : "Cabang";
   $("branchCount").textContent = rows.length ? rows.length + " cabang" : "";
   if (!rows.length) {

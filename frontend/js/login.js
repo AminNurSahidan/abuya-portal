@@ -19,8 +19,8 @@ const sessionNotice = document.getElementById("sessionNotice");
 
 document.getElementById("year").textContent = new Date().getFullYear();
 
-const savedUser = storageGet(localStorage, REMEMBER_USER_KEY);
-if (savedUser) userInput.value = savedUser;
+storageRemove(localStorage, REMEMBER_USER_KEY);
+userInput.value = "";
 
 const reason = storageGet(sessionStorage, LOGOUT_REASON_KEY);
 if (reason) {
@@ -72,8 +72,6 @@ form.addEventListener("submit", async (e) => {
     }
 
     saveToken(data.access_token, remember);
-    if (remember) storageSet(localStorage, REMEMBER_USER_KEY, username);
-    else storageRemove(localStorage, REMEMBER_USER_KEY);
     sessionNotice.hidden = true;
 
     showFeedback("success", "Login berhasil. Memuat dashboard...");

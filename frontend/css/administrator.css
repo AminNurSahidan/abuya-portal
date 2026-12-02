@@ -10,7 +10,9 @@
 
 .row-actions .btn-icon:disabled { opacity: 0.35; cursor: not-allowed; }
 
-.role-badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.role-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; background: #f1f5f9; color: var(--text-2); }
+
+.role-badge .material-symbols-outlined { font-size: 13px; }
 
 .role-SM { background: #eff6ff; color: var(--secondary); }
 
@@ -169,3 +171,35 @@
 }
 
 .upload-detail > .hint { font-size: 12px; color: var(--muted); }
+
+.perm-chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 520px; }
+
+.perm-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; background: var(--secondary-soft); color: var(--secondary); font-size: 11px; font-weight: 600; white-space: nowrap; }
+
+.field-label { font-size: 12px; font-weight: 600; color: var(--text-2); }
+
+.perm-wrap { border: 1px solid var(--border); border-radius: 12px; overflow: auto; }
+
+.perm-grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+.perm-grid th { background: var(--secondary); color: var(--white); font-size: 12px; font-weight: 600; padding: 10px 12px; text-align: center; white-space: nowrap; }
+
+.perm-grid th.perm-desc { text-align: left; }
+
+.perm-grid td { padding: 10px 12px; border-top: 1px solid var(--border); }
+
+.perm-grid td.perm-desc { color: var(--text-2); font-weight: 500; }
+
+.perm-grid tr.perm-group td { background: #f59e0b; color: var(--white); font-weight: 700; text-align: center; padding: 8px 12px; }
+
+.perm-grid td.perm-cell { text-align: center; }
+
+.perm-grid td.perm-cell input { width: 17px; height: 17px; margin: 0; accent-color: var(--secondary); cursor: pointer; vertical-align: middle; }
+
+.perm-grid td.perm-cell input:disabled { opacity: 0.25; cursor: default; }
+
+.status-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+
+.online-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: #047857; white-space: nowrap; }
+
+.online-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18); }

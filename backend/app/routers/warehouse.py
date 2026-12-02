@@ -1067,7 +1067,21 @@ def review_rows(db: Session, s: WhSession) -> tuple[list[ReviewRow], int]:
             agg[b] = ReviewRow(barcode=b, name=p.name if p else b, unit=p.unit if p else None, sectors="-", qty_count=num(f.qty_count) or 0)
         agg[b].qty_final = num(f.qty_final)
         agg[b].note = f.note
-    return sorted(agg.values(), key=lambda x: x.barcode), uncounted
+    products = {p.barcode: p for p in db.scalars(select(WhProduct).where(WhProduct.barcode.in_(list(agg) or ["-"])))}
+    for b, r in agg.items():
+        p = products.get(b)
+        if p:
+            r.product_code = p.product_code
+            r.category = p.category
+            r.sub_category = p.sub_category
+    far = datetime.max.replace(tzinfo=None)
+
+    def order(r: ReviewRow):
+        p = products.get(r.barcode)
+        created = p.created_at.replace(tzinfo=None) if p and p.created_at else far
+        return (created, r.barcode)
+
+    return sorted(agg.values(), key=order), uncounted
 
 
 @router.get("/sessions/{session_id}/review", response_model=ReviewOut)

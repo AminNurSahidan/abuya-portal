@@ -82,13 +82,13 @@ button { font: inherit; }
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  background: var(--primary);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
-.brand-icon .material-symbols-outlined { color: var(--white); font-size: 20px; }
+.brand-icon img { width: 100%; height: 100%; object-fit: contain; }
 
 .brand-text { display: flex; flex-direction: column; }
 
@@ -1055,7 +1055,6 @@ button { font: inherit; }
   border-radius: 16px;
   background: var(--white);
   box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.3);
-  animation: pop 0.15s ease;
 }
 
 .confirm-card p { margin: 0; font-size: 15px; font-weight: 500; color: #0f172a; line-height: 1.5; }
@@ -1064,7 +1063,17 @@ button { font: inherit; }
 
 .list-plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 
-@keyframes pop { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.modal-backdrop, .confirm-backdrop { opacity: 0; transition: opacity 0.3s cubic-bezier(0, 0, 0.2, 1); }
+
+.modal-backdrop.show, .confirm-backdrop.show { opacity: 1; }
+
+.modal-backdrop.closing, .confirm-backdrop.closing { opacity: 0; transition: opacity 0.2s cubic-bezier(0.4, 0, 1, 1); }
+
+.modal-card, .confirm-card { opacity: 0; transform: scale(0.95); transition: opacity 0.3s cubic-bezier(0, 0, 0.2, 1), transform 0.3s cubic-bezier(0, 0, 0.2, 1); }
+
+.modal-backdrop.show .modal-card, .confirm-backdrop.show .confirm-card { opacity: 1; transform: scale(1); }
+
+.modal-backdrop.closing .modal-card, .confirm-backdrop.closing .confirm-card { opacity: 0; transform: scale(0.95); transition: opacity 0.2s cubic-bezier(0.4, 0, 1, 1), transform 0.2s cubic-bezier(0.4, 0, 1, 1); }
 
 @media (min-width: 640px) {
   .page-head-row { flex-direction: row; align-items: flex-end; justify-content: space-between; }
@@ -1474,7 +1483,6 @@ button { font: inherit; }
   border-radius: 16px;
   background: var(--white);
   box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.3);
-  animation: pop 0.15s ease;
 }
 
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid #f1f5f9; }
@@ -1488,3 +1496,37 @@ button { font: inherit; }
 .check-row { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; color: var(--text-2); cursor: pointer; user-select: none; }
 
 .check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--secondary); cursor: pointer; }
+
+.cell-actions { display: inline-flex; align-items: center; gap: 6px; }
+
+.data-table th.sel-col, .data-table td.sel-col { width: 1%; padding-right: 4px; cursor: default; }
+
+.sel-col input { width: 17px; height: 17px; margin: 0; vertical-align: middle; accent-color: var(--secondary); cursor: pointer; }
+
+.bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 20px; background: var(--secondary-soft); border-top: 1px solid var(--border); color: var(--secondary); font-size: 13px; font-weight: 600; }
+
+.bulk-bar > .material-symbols-outlined { font-size: 18px; }
+
+.bulk-spacer { flex: 1; }
+
+.confirm-type { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+
+.confirm-type .input { letter-spacing: 0.08em; }
+
+.progress { display: flex; flex-direction: column; gap: 4px; min-width: 120px; }
+
+.progress-track { height: 6px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+
+.progress-fill { height: 100%; border-radius: 999px; background: var(--secondary); transition: width 0.3s ease; }
+
+.progress-fill.done { background: #10b981; }
+
+.progress-label { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+
+.modal-card.wide { max-width: 760px; }
+
+.wh-code { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px; background: #0f172a; color: var(--white); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; font-weight: 700; }
+
+.tag-off { display: inline-flex; padding: 1px 7px; border-radius: 6px; background: #fee2e2; color: #b91c1c; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.top-logo { height: 32px; width: auto; display: block; flex-shrink: 0; }

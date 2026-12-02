@@ -8,6 +8,8 @@ let listSeq = 0;
 let summarySeq = 0;
 let searchTimer;
 let lastTotal = 0;
+let deleter = null;
+const cols = () => (deleter ? deleter.columns(COLUMNS) : COLUMNS);
 
 bootApp(async (user) => {
   if (!SHIPPINGS.some((s) => s.key === state.shipping)) state.shipping = "";
@@ -17,6 +19,13 @@ bootApp(async (user) => {
   $("fFrom").value = state.from;
   $("fTo").value = state.to;
 
+  deleter = createDocDeleter({
+    noun: "PO",
+    endpoint: "/purchase-orders/delete",
+    filters: filterParams,
+    onDone: () => Promise.all([loadSummary(), loadList()])
+  });
+  deleter.headCell();
   bindFilters();
   bindSortHeaders(state, () => { state.page = 1; sync(); loadList(); });
   renderTabs();
@@ -183,7 +192,7 @@ function filterParams() {
 async function loadList() {
   const seq = ++listSeq;
   const body = $("tableBody");
-  tableSkeleton(body, COLUMNS);
+  tableSkeleton(body, cols());
 
   try {
     const data = await api("/purchase-orders" + qs(Object.assign(filterParams(), { sort: state.sort, dir: state.dir, page: state.page, size: PAGE_SIZE })));
@@ -200,16 +209,18 @@ async function loadList() {
     lastTotal = data.total;
     $("exportBtn").disabled = !data.total;
     body.innerHTML = "";
+    deleter.setPage(data.items.map((po) => ({ id: po.id, label: po.number })), data.total);
     if (!data.items.length) {
       const filtered = state.shipping || state.branch || state.q || state.from || state.to;
-      tableMessage(body, COLUMNS, "inbox", filtered ? "Tidak ada PO yang cocok dengan filter." : "Belum ada Purchase Order.");
+      tableMessage(body, cols(), "inbox", filtered ? "Tidak ada PO yang cocok dengan filter." : "Belum ada Purchase Order.");
     } else {
       data.items.forEach((po) => body.appendChild(renderRow(po)));
     }
     renderPager(data, "PO");
   } catch (err) {
     if (err.status === 401 || seq !== listSeq) return;
-    tableMessage(body, COLUMNS, "error", "Data PO belum bisa dimuat.");
+    tableMessage(body, cols(), "error", "Data PO belum bisa dimuat.");
+    deleter.setPage([], 0);
     renderPager({ total: 0, page: 1, size: PAGE_SIZE }, "PO");
     showToast(err.message, true);
   }
@@ -219,7 +230,7 @@ function renderRow(po) {
   const tr = el("tr", "row-link");
   const href = "purchase-order-detail.html?id=" + po.id;
   tr.addEventListener("click", (e) => {
-    if (e.target.closest("a, button")) return;
+    if (e.target.closest("a, button, input")) return;
     window.location.href = href;
   });
 
@@ -249,11 +260,17 @@ function renderRow(po) {
   rel.appendChild(rStack);
 
   const act = el("td", "actions");
+  const actBox = el("div", "cell-actions");
   const link = el("a", "btn btn-sm btn-ghost");
   link.href = href;
   link.append(icon_("visibility"), el("span", "", "Lihat"));
-  act.appendChild(link);
+  actBox.appendChild(link);
+  const delBtn = deleter.rowButton(po.id, po.number);
+  if (delBtn) actBox.appendChild(delBtn);
+  act.appendChild(actBox);
 
+  const sel = deleter.rowCell(po.id, po.number);
+  if (sel) tr.appendChild(sel);
   tr.append(no, ref, branch, ship, pic, req, rel, act);
   return tr;
 }

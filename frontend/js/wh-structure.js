@@ -138,7 +138,7 @@ function renderZones() {
 }
 
 function zoneForm(z) {
-  const name = inputEl("zName", { value: z ? z.name : "", maxLength: 100, placeholder: "Contoh : Zona A" });
+  const name = inputEl("zName", { value: z ? z.name : "", maxLength: 100, placeholder: "contoh: Zona Dry" });
   formModal({
     title: z ? "Ganti nama zona" : "Tambah zona di " + currentDc().name,
     submitLabel: z ? "Simpan" : "Tambah zona",
@@ -154,7 +154,7 @@ function zoneForm(z) {
 }
 
 function sectorForm(z, s) {
-  const name = inputEl("secName", { value: s ? s.name : "", maxLength: 100, placeholder: "Contoh : A001" });
+  const name = inputEl("secName", { value: s ? s.name : "", maxLength: 100, placeholder: "contoh: Rak 01" });
   formModal({
     title: s ? "Ganti nama sector" : "Tambah sector di " + z.name,
     submitLabel: s ? "Simpan" : "Tambah sector",

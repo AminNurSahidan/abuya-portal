@@ -1,6 +1,7 @@
 let options = null;
 let items = [];
 let submitting = false;
+let approveOnly = false;
 
 bootApp(async (user) => {
   if (!canCreatePR(user)) {
@@ -24,12 +25,16 @@ bootApp(async (user) => {
   }
 
   const approveNow = options.can_approve_now;
+  approveOnly = approveNow && App.user.role !== "Master";
   $("approveBtn").hidden = !approveNow;
+  $("submitBtn").hidden = approveOnly;
   $("submitText").textContent = approveNow ? "Simpan sebagai Pending" : "Kirim PR";
   $("submitBtn").className = "btn " + (approveNow ? "btn-ghost" : "btn-primary");
-  $("pageSub").textContent = approveNow
-    ? "Simpan sebagai Pending untuk di-review dulu, atau Simpan & Approve supaya PO langsung terbit."
-    : "Isi data PR, tambahkan item barang, lalu kirim untuk di-approve AM.";
+  $("pageSub").textContent = approveOnly
+    ? "Isi data PR, tambahkan item barang, lalu Simpan & Approve supaya PO langsung terbit."
+    : approveNow
+      ? "Simpan sebagai Pending untuk di-review dulu, atau Simpan & Approve supaya PO langsung terbit."
+      : "Isi data PR, tambahkan item barang, lalu kirim untuk di-approve AM.";
 
   const tomorrow = addDaysISO(todayISO(), 1);
   $("requiredDate").min = tomorrow;
@@ -54,7 +59,7 @@ bootApp(async (user) => {
   });
   $("prForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    submit(false);
+    submit(approveOnly);
   });
   $("approveBtn").addEventListener("click", () => submit(true));
   ["branch", "requiredDate", "shipping", "pic"].forEach((id) => $(id).addEventListener("change", () => $(id).classList.remove("invalid")));

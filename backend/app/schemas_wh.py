@@ -265,6 +265,9 @@ class ReviewRow(BaseModel):
     barcode: str
     name: str
     unit: str | None
+    product_code: str | None = None
+    category: str | None = None
+    sub_category: str | None = None
     sectors: str
     qty_count: float
     qty_final: float | None = None

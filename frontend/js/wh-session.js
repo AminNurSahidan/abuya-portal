@@ -468,34 +468,63 @@ async function unfinalize() {
   }
 }
 
-async function fetchAllRows(zoneId) {
-  const data = await api("/wh/sessions/" + detail.id + "/rows" + qs({ zone_id: zoneId || "", size: 5000 }));
+async function fetchAllRows(zoneId, sectorId) {
+  const data = await api("/wh/sessions/" + detail.id + "/rows" + qs({ zone_id: zoneId || "", sector_id: sectorId || "", size: 5000 }));
   return data.items;
+}
+
+function plainQty(v) {
+  if (v === null || v === undefined || v === "") return "";
+  return String(Math.round(Number(v) * 1000) / 1000);
 }
 
 async function exportExcel() {
   try {
     showToast("Menyiapkan file Excel...");
-    const [rows, rv] = await Promise.all([fetchAllRows(), api("/wh/sessions/" + detail.id + "/review")]);
-    const sheets = [
-      {
-        name: "Rekap",
-        headers: ["Barcode", "Nama Produk", "Satuan", "Lokasi", "Qty Hitung", "Qty Final", "Selisih", "Catatan"],
-        widths: [14, 34, 10, 36, 12, 12, 10, 28],
-        rows: rv.items.map((r) => {
-          const fin = r.qty_final === null || r.qty_final === undefined ? null : r.qty_final;
-          return [r.barcode, r.name, r.unit || "", r.sectors, r.qty_count, fin === null ? "" : fin, fin === null ? "" : fin - r.qty_count, r.note || ""];
-        })
-      },
-      {
-        name: "Detail Hitung",
-        headers: ["Zona", "Sector", "Barcode", "Nama Produk", "Kode Produk", "Satuan", "Qty", "Catatan", "Dihitung Oleh", "Waktu"],
-        widths: [16, 16, 14, 34, 14, 10, 10, 24, 16, 18],
-        rows: rows.map((r) => [r.zone, r.sector, r.barcode, r.name, r.product_code || "", r.unit || "", r.qty === null ? "" : r.qty, r.note || "", r.updated_by || "", r.updated_at ? formatDateTime(r.updated_at) : ""])
+    await ensureExcel();
+    const rv = await api("/wh/sessions/" + detail.id + "/review");
+    if (!rv.items.length) {
+      showToast("Belum ada hasil hitung untuk diexport.", true);
+      return;
+    }
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Sheet1");
+    const headers = ["No", "Product Name", "Product Code", "Category", "Sub Category", "Unit", "Opname Qty", "Opname Value"];
+    const widths = [5, 32, 14, 12, 16, 8, 12, 14];
+    const aligns = ["center", "left", "left", "left", "left", "center", "center", "center"];
+    const line = { style: "thin", color: { argb: "FFD8DEE9" } };
+    const border = { top: line, bottom: line, left: line, right: line };
+    widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    ws.mergeCells("A1:H1");
+    const title = ws.getCell("A1");
+    title.value = "Stock Opname Template";
+    title.font = { size: 14, bold: true, color: { argb: "FF0C467C" } };
+    title.alignment = { horizontal: "center", vertical: "middle" };
+    ws.getRow(1).height = 24;
+    const head = ws.getRow(3);
+    head.values = headers;
+    head.height = 20;
+    head.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0C467C" } };
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.border = border;
+    });
+    rv.items.forEach((r, i) => {
+      const qty = r.qty_final !== null && r.qty_final !== undefined ? r.qty_final : r.qty_count;
+      const row = ws.getRow(4 + i);
+      row.values = [i + 1, r.name, r.product_code || "", r.category || "", r.sub_category || "", r.unit || "", Number(qty), ""];
+      for (let c = 1; c <= 8; c++) {
+        const cell = row.getCell(c);
+        cell.font = { name: "Calibri", size: 11 };
+        cell.alignment = { horizontal: aligns[c - 1], vertical: "middle" };
+        cell.border = border;
+        if (i % 2 === 1) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6F8FB" } };
       }
-    ];
-    await writeXlsx(sheets, "SO_" + safeName(detail.dc.name) + "_" + safeName(detail.name) + ".xlsx");
-    showToast("File Excel diunduh.");
+    });
+    const buffer = await wb.xlsx.writeBuffer();
+    saveBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), safeName(detail.dc.name) + "_" + safeName(detail.name) + "_SO_Template.xlsx");
+    showToast(rv.final ? "File SO Template diunduh." : "File SO Template diunduh. Sesi belum Final, jadi Opname Qty memakai qty hitung.");
   } catch (err) {
     if (err.status !== 401) showToast(err.message, true);
   }
@@ -503,25 +532,77 @@ async function exportExcel() {
 
 function openPrint() {
   const zoneSel = selectEl("pZone", [["", "Semua zona"]].concat(detail.zones.map((z) => [z.id, z.name])), state.zone);
-  const blank = el("label", "check-row");
-  const blankBox = el("input");
-  blankBox.type = "checkbox";
-  blankBox.id = "pBlank";
-  blankBox.checked = true;
-  blank.append(blankBox, el("span", "", "Kosongkan kolom Qty (untuk dihitung manual)"));
+  const sectorSel = selectEl("pSector", [["", "Semua sector"]], "");
+  const fillSectors = () => {
+    const zone = detail.zones.find((z) => String(z.id) === zoneSel.value);
+    const list = zone ? zone.sectors.map((s) => [s.id, s.name]) : detail.zones.flatMap((z) => z.sectors.map((s) => [s.id, z.name + " / " + s.name]));
+    sectorSel.innerHTML = "";
+    [["", "Semua sector"]].concat(list).forEach(([v, l]) => {
+      const o = document.createElement("option");
+      o.value = String(v);
+      o.textContent = l;
+      sectorSel.appendChild(o);
+    });
+    sectorSel.value = state.sector && list.some(([v]) => String(v) === state.sector) ? state.sector : "";
+  };
+  fillSectors();
+  zoneSel.addEventListener("change", fillSectors);
   formModal({
     title: "Cetak Counting Sheet",
     submitLabel: "Buat PDF",
-    fields: [formField("Zona", zoneSel, "Setiap sector dicetak di halaman terpisah."), blank],
+    fields: [
+      formField("Zona", zoneSel),
+      formField("Sector", sectorSel, "Setiap sector dicetak di halaman sendiri, 2 salinan per halaman (Counting 1 dan Counting 2). Gunting di garis tengah.")
+    ],
     onSubmit: async () => {
-      await printSheets(zoneSel.value, blankBox.checked);
+      const zone = detail.zones.find((z) => String(z.id) === zoneSel.value);
+      const sector = detail.zones.flatMap((z) => z.sectors).find((s) => String(s.id) === sectorSel.value);
+      const suffix = sector ? sector.name : zone ? zone.name : "Semua";
+      await printSheets(zoneSel.value, sectorSel.value, suffix);
     }
   });
 }
 
-async function printSheets(zoneId, blank) {
+const SHEET_COLS = [
+  { header: "Scanner", width: 25.7, align: "left" },
+  { header: "Sector", width: 22, align: "center" },
+  { header: "Sequence", width: 25, align: "center" },
+  { header: "Nama Produk", width: 51, align: "left" },
+  { header: "Unit", width: 16, align: "center" },
+  { header: "Counting 2", width: 29, align: "center" },
+  { header: "Counting 1", width: 29, align: "center" }
+];
+const SHEET_MARGIN = 6.15;
+const HALF = 148.5;
+
+function drawSheetCopy(doc, g, top) {
+  doc.setTextColor(0);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12.5);
+  doc.text(detail.dc.name + " · Sector " + g.sector, SHEET_MARGIN + 1.5, top + 7.6);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9.5);
+  doc.text("Sesi: " + detail.name + "  ·  Tanggal: " + formatDay(detail.session_date), SHEET_MARGIN + 1.5, top + 13.3);
+  const columnStyles = {};
+  SHEET_COLS.forEach((c, i) => { columnStyles[i] = { cellWidth: c.width, halign: c.align }; });
+  doc.autoTable({
+    startY: top + 16.6,
+    head: [SHEET_COLS.map((c) => c.header)],
+    body: g.rows.map((r) => [r.qty === null ? "-" : r.updated_by || "-", g.sector, String(r.sequence), r.name, r.unit || "", "", plainQty(r.qty)]),
+    theme: "grid",
+    margin: { left: SHEET_MARGIN, right: SHEET_MARGIN, top: 12, bottom: 12 },
+    tableWidth: SHEET_COLS.reduce((a, c) => a + c.width, 0),
+    showHead: "everyPage",
+    styles: { font: "helvetica", fontSize: 9.5, textColor: [85, 85, 85], lineColor: [0, 0, 0], lineWidth: 0.25, cellPadding: { top: 2.2, bottom: 2.2, left: 2, right: 2 }, minCellHeight: 8.8, valign: "middle", overflow: "linebreak" },
+    headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: "bold", fontSize: 10, halign: "left" },
+    bodyStyles: { fillColor: [255, 255, 255] },
+    columnStyles
+  });
+}
+
+async function printSheets(zoneId, sectorId, suffix) {
   await ensurePdf();
-  const rows = await fetchAllRows(zoneId);
+  const rows = await fetchAllRows(zoneId, sectorId);
   if (!rows.length) {
     showToast("Tidak ada produk untuk dicetak.", true);
     return false;
@@ -538,44 +619,25 @@ async function printSheets(zoneId, blank) {
   const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
   groups.forEach((g, i) => {
     if (i) doc.addPage();
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(14);
-    doc.text("COUNTING SHEET STOCK OPNAME", 14, 16);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    const info = [
-      ["DC", detail.dc.name],
-      ["Sesi", detail.name + " (" + formatDay(detail.session_date) + ")"],
-      ["Zona / Sector", g.zone + " / " + g.sector],
-      ["Dicetak", formatDateTime(new Date().toISOString()) + " oleh " + App.user.username]
-    ];
-    info.forEach(([k, v], n) => {
-      doc.text(k, 14, 24 + n * 5);
-      doc.text(": " + v, 42, 24 + n * 5);
-    });
-    doc.autoTable({
-      startY: 46,
-      head: [["No", "Barcode", "Nama Produk", "Satuan", "Qty Fisik", "Catatan"]],
-      body: g.rows.map((r, n) => [n + 1, r.barcode, r.name + (r.is_active ? "" : " (nonaktif)"), r.unit || "", blank || r.qty === null ? "" : formatQty(r.qty), blank ? "" : r.note || ""]),
-      styles: { fontSize: 9, cellPadding: 2.2, lineColor: [203, 213, 225], lineWidth: 0.1, minCellHeight: 8, valign: "middle" },
-      headStyles: { fillColor: [22, 62, 100], textColor: 255, fontStyle: "bold" },
-      columnStyles: { 0: { cellWidth: 10, halign: "center" }, 1: { cellWidth: 28 }, 3: { cellWidth: 20 }, 4: { cellWidth: 24, halign: "right" }, 5: { cellWidth: 40 } },
-      margin: { left: 14, right: 14 }
-    });
-    const y = Math.min(doc.lastAutoTable.finalY + 18, 270);
-    doc.setFontSize(9.5);
-    [["Dihitung oleh", 14], ["Diperiksa oleh", 82], ["Disetujui oleh", 150]].forEach(([label, x]) => {
-      doc.text(label, x, y);
-      doc.line(x, y + 18, x + 46, y + 18);
-    });
+    const startPage = doc.internal.getCurrentPageInfo().pageNumber;
+    drawSheetCopy(doc, g, 0);
+    const fits = doc.internal.getCurrentPageInfo().pageNumber === startPage && doc.lastAutoTable.finalY <= HALF - 4;
+    if (fits) {
+      doc.setDrawColor(0);
+      doc.setLineWidth(0.3);
+      doc.setLineDashPattern([2, 1.5], 0);
+      doc.line(SHEET_MARGIN, HALF, 210 - SHEET_MARGIN, HALF);
+      doc.setLineDashPattern([], 0);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6);
+      doc.setTextColor(60);
+      doc.text("- - - - -  GUNTING DI SINI  - - - - -", 105, HALF - 1.2, { align: "center" });
+      drawSheetCopy(doc, g, HALF + 2.5);
+    } else {
+      doc.addPage();
+      drawSheetCopy(doc, g, 0);
+    }
   });
-  const pages = doc.internal.getNumberOfPages();
-  for (let n = 1; n <= pages; n++) {
-    doc.setPage(n);
-    doc.setFontSize(8);
-    doc.setTextColor(120);
-    doc.text("Halaman " + n + " dari " + pages, 196, 290, { align: "right" });
-  }
-  doc.save("CountingSheet_" + safeName(detail.dc.name) + "_" + safeName(detail.name) + ".pdf");
+  doc.save("CountingSheet_" + safeName(detail.dc.name) + "_" + safeName(detail.name) + "_" + safeName(suffix) + ".pdf");
   showToast(formatNumber(groups.length) + " sector dicetak.");
 }
